@@ -56,7 +56,8 @@ class IliasWebCrawlerSection(HttpCrawlerSection):
         if not base_url:
             self.missing_value("base_url")
 
-        return base_url
+        # Relative paths are joined onto base_url + "/", so a trailing slash must not be doubled
+        return base_url.rstrip("/")
 
     def login(self) -> Literal["shibboleth"] | LoginTypeLocal:
         login_type = self.s.get("login_type")
@@ -228,6 +229,10 @@ instance's greatest bottleneck.
             self._dump_dir = config.default_section.working_dir() / dump_pages / crawler_dir / run_dir
         self._dumped_pages = 0
 
+    def _ilias_url(self, path: str) -> str:
+        """Resolves a path below base_url. Not for hrefs from a page, resolve those against the page URL."""
+        return urljoin(self._base_url + "/", path.lstrip("/"))
+
     async def _run(self) -> None:
         if isinstance(self._target, int):
             log.explain_topic(f"Inferred crawl target: Course with id {self._target}")
@@ -242,7 +247,7 @@ instance's greatest bottleneck.
     async def _crawl_course(self, course_id: int) -> None:
         # Start crawling at the given course
         root_url = url_set_query_param(
-            urljoin(self._base_url + "/", "goto.php"),
+            self._ilias_url("goto.php"),
             "target",
             f"crs_{course_id}",
         )
@@ -251,7 +256,7 @@ instance's greatest bottleneck.
 
     async def _crawl_desktop(self) -> None:
         await self._crawl_url(
-            urljoin(self._base_url, "/ilias.php?baseClass=ilDashboardGUI&cmd=show"), crawl_nested_courses=True
+            self._ilias_url("ilias.php?baseClass=ilDashboardGUI&cmd=show"), crawl_nested_courses=True
         )
 
     async def _crawl_url(
@@ -542,13 +547,6 @@ instance's greatest bottleneck.
         log.explain_topic(f"Decision: Crawl Link {fmt_path(element_path)}")
         log.explain(f"Links type is {self._links}")
 
-        export_url = url_set_query_param(element.url, "cmd", "exportHTML")
-        resolved = await self._resolve_link_target(export_url)
-        if resolved == "none":
-            links = [LinkData(element.name, "", element.description or "")]
-        else:
-            links = self._parse_link_content(element, cast(BeautifulSoup, resolved))
-
         maybe_extension = self._links.extension()
 
         if not maybe_extension:
@@ -556,6 +554,13 @@ instance's greatest bottleneck.
             return None
         else:
             log.explain("Answer: Yes")
+
+        export_url = url_set_query_param(element.url, "cmd", "exportHTML")
+        resolved = await self._resolve_link_target(export_url)
+        if resolved == "none":
+            links = [LinkData(element.name, "", element.description or "")]
+        else:
+            links = self._parse_link_content(element, cast(BeautifulSoup, resolved))
 
         if len(links) <= 1 or self._links.collection_as_one():
             element_path = element_path.with_name(element_path.name + maybe_extension)
@@ -824,7 +829,7 @@ instance's greatest bottleneck.
                 )
                 return None
 
-            element.url = IliasPage.get_file_download_url(self._base_url, element.id())
+            element.url = self._ilias_url(f"goto.php/file/{element.id()}/download")
 
         return self._download_file(element, maybe_dl, is_video)
 
@@ -1064,8 +1069,9 @@ instance's greatest bottleneck.
         log.explain_topic("Internalizing images")
         for elem in tag.find_all(recursive=True):
             if elem.name in {"img", "embed"} and (src := elem.attrs.get("src", None)):
-                url = urljoin(self._base_url, cast(str, src))
-                if not url.startswith(self._base_url):
+                # We do not know the page URL here, the base URL is the best approximation
+                url = urljoin(self._base_url + "/", cast(str, src))
+                if not url.startswith(self._base_url + "/"):
                     continue
                 log.explain(f"Internalizing {url!r}")
                 try:
@@ -1165,8 +1171,9 @@ instance's greatest bottleneck.
                     "client_id": self._client_id,
                     "cmd": "force_login",
                 }
-                async with self.session.get(urljoin(self._base_url, "/login.php"), params=params) as request:
+                async with self.session.get(self._ilias_url("login.php"), params=params) as request:
                     login_page = soupify(await request.read())
+                    login_page_url = str(request.url)
 
                 login_form = login_page.find("form", attrs={"name": "login_form"})
                 if login_form is None:
@@ -1182,9 +1189,9 @@ instance's greatest bottleneck.
                 login_form_data.add_field("login_form/input_3/input_4", username)
                 login_form_data.add_field("login_form/input_3/input_5", password)
 
-                # do the actual login
+                # do the actual login. The form action is relative to the login page.
                 async with self.session.post(
-                    urljoin(self._base_url, login_url), data=login_form_data
+                    urljoin(login_page_url, login_url), data=login_form_data
                 ) as request:
                     soup = IliasSoup(soupify(await request.read()), str(request.url))
                     if IliasPage.is_logged_in(soup):

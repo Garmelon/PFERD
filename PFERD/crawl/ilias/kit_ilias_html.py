@@ -1556,10 +1556,6 @@ class IliasPage:
         )
         return link is not None
 
-    @staticmethod
-    def get_file_download_url(base_url: str, file_id: str):
-        return urljoin(base_url, f"goto.php/file/{file_id}/download")
-
 
 def _unexpected_html_warning() -> None:
     log.warn("Encountered unexpected HTML structure, ignoring element.")
