@@ -12,6 +12,7 @@ from PFERD.config import Config
 from PFERD.crawl.crawler import CrawlError
 from PFERD.crawl.ilias.ilias_web_crawler import IliasWebCrawler, IliasWebCrawlerSection
 from PFERD.crawl.ilias.kit_ilias_html import IliasElementType, IliasPageElement
+from PFERD.utils import soupify
 
 LOGIN_FORM = '<form name="login_form" action="submit.php?attempt={attempt}"></form>'
 LOGGED_IN = '<div class="il-maincontrols-metabar"></div>'
@@ -49,9 +50,9 @@ def crawler(
     )
 
 
-def response(html: str) -> MagicMock:
+def response(html: str, url: str = "https://ilias.example/login.php") -> MagicMock:
     result = MagicMock()
-    result.url = "https://ilias.example/submit.php"
+    result.url = url
     result.read = AsyncMock(return_value=html.encode())
     context = MagicMock()
     context.__aenter__ = AsyncMock(return_value=result)
@@ -122,7 +123,8 @@ def test_local_login_respects_base_url_path(tmp_path: Path, base_url: str) -> No
     auth.invalidations = 1  # Return the correct password on the first attempt
     instance = crawler(tmp_path, auth, base_url=base_url)
     session = MagicMock(spec=aiohttp.ClientSession)
-    session.get.return_value = response(LOGIN_FORM.format(attempt=1))
+    login_page = "https://ilias.example/ilias/login.php?client_id=test&cmd=force_login"
+    session.get.return_value = response(LOGIN_FORM.format(attempt=1), url=login_page)
     session.post.return_value = response(LOGGED_IN)
     instance.session = session
 
@@ -130,6 +132,72 @@ def test_local_login_respects_base_url_path(tmp_path: Path, base_url: str) -> No
 
     assert session.get.call_args.args[0] == "https://ilias.example/ilias/login.php"
     assert session.post.call_args.args[0] == "https://ilias.example/ilias/submit.php?attempt=1"
+
+
+@pytest.mark.parametrize(
+    "action",
+    ["ilias.php?cmd=post", "/ilias/ilias.php?cmd=post", "https://ilias.example/ilias/ilias.php?cmd=post"],
+)
+def test_local_login_resolves_form_action_against_login_page(tmp_path: Path, action: str) -> None:
+    auth = RetryAuthenticator()
+    auth.invalidations = 1  # Return the correct password on the first attempt
+    instance = crawler(tmp_path, auth, base_url="https://ilias.example/ilias")
+    session = MagicMock(spec=aiohttp.ClientSession)
+    login_page = "https://ilias.example/ilias/login.php?client_id=test&cmd=force_login"
+    session.get.return_value = response(f'<form name="login_form" action="{action}"></form>', url=login_page)
+    session.post.return_value = response(LOGGED_IN)
+    instance.session = session
+
+    asyncio.run(instance._authenticate())
+
+    assert session.post.call_args.args[0] == "https://ilias.example/ilias/ilias.php?cmd=post"
+
+
+@pytest.mark.parametrize("base_url", ["https://ilias.example", "https://ilias.example/"])
+@pytest.mark.parametrize(
+    "path,expected",
+    [
+        ("goto.php", "https://ilias.example/goto.php"),
+        ("/goto.php", "https://ilias.example/goto.php"),
+        ("ilias.php?baseClass=ilDashboardGUI", "https://ilias.example/ilias.php?baseClass=ilDashboardGUI"),
+        ("goto.php/file/1/download", "https://ilias.example/goto.php/file/1/download"),
+    ],
+)
+def test_ilias_url_without_base_path(tmp_path: Path, base_url: str, path: str, expected: str) -> None:
+    assert crawler(tmp_path, RetryAuthenticator(), base_url=base_url)._ilias_url(path) == expected
+
+
+@pytest.mark.parametrize("base_url", ["https://ilias.example/ilias", "https://ilias.example/ilias/"])
+@pytest.mark.parametrize(
+    "path,expected",
+    [
+        ("goto.php", "https://ilias.example/ilias/goto.php"),
+        ("/goto.php", "https://ilias.example/ilias/goto.php"),
+        (
+            "ilias.php?baseClass=ilDashboardGUI",
+            "https://ilias.example/ilias/ilias.php?baseClass=ilDashboardGUI",
+        ),
+        ("goto.php/file/1/download", "https://ilias.example/ilias/goto.php/file/1/download"),
+    ],
+)
+def test_ilias_url_with_base_path(tmp_path: Path, base_url: str, path: str, expected: str) -> None:
+    assert crawler(tmp_path, RetryAuthenticator(), base_url=base_url)._ilias_url(path) == expected
+
+
+@pytest.mark.parametrize("base_url", ["https://ilias.example/ilias", "https://ilias.example/ilias/"])
+def test_internalize_images_respects_base_url_path(tmp_path: Path, base_url: str) -> None:
+    instance = crawler(tmp_path, RetryAuthenticator(), base_url=base_url)
+    instance._get_authenticated = AsyncMock(return_value=b"png")
+    html = (
+        '<div><img src="data/img.png"><img src="/ilias/data/abs.png">'
+        '<img src="https://ilias.example/ilias2/other.png"><img src="https://elsewhere.example/x.png"></div>'
+    )
+
+    tag = asyncio.run(instance.internalize_images(soupify(html.encode())))
+
+    fetched = [call.args[0] for call in instance._get_authenticated.call_args_list]
+    assert fetched == ["https://ilias.example/ilias/data/img.png", "https://ilias.example/ilias/data/abs.png"]
+    assert [str(img["src"]).startswith("data:") for img in tag.find_all("img")] == [True, True, False, False]
 
 
 def test_ignored_links_are_not_resolved(tmp_path: Path) -> None:
