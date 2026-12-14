@@ -35,7 +35,8 @@ class PassAuthenticator(Authenticator):
 
         try:
             log.explain(f"Calling 'pass show {self._passname}'")
-            result = subprocess.check_output(["pass", "show", self._passname], text=True)
+            async with log.exclusive_output():
+                result = subprocess.check_output(["pass", "show", self._passname], text=True)
         except subprocess.CalledProcessError as e:
             raise AuthError(f"Failed to get password info from {self._passname}: {e}") from e
 
