@@ -714,7 +714,10 @@ class IliasPage:
     def _find_personal_desktop_entries(self) -> list[IliasPageElement]:
         items: list[IliasPageElement] = []
 
-        titles: list[Tag] = self._soup.select("#block_dash_fav_0 .il-item-title")
+        # The favourites block is called "pditems" up to ILIAS 9 and "dash_fav" since ILIAS 10
+        titles: list[Tag] = self._soup.select(
+            "#block_dash_fav_0 .il-item-title, #block_pditems_0 .il-item-title"
+        )
         for title in titles:
             link = title.find("a")
 
