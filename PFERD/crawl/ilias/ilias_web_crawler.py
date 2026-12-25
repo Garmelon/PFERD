@@ -598,8 +598,12 @@ instance's greatest bottleneck.
         async def impl() -> Optional[BeautifulSoup | Literal["none"]]:
             async with self.session.get(export_url) as resp:
                 final_url = str(resp.url).lower()
+                body = await resp.read()
                 if "cmdnode" in final_url and "exporthtml" in final_url:
-                    return soupify(await resp.read())
+                    return soupify(body)
+                # ILIAS 9 can answer the export directly, without redirecting to a URL with a cmdNode
+                if body.lstrip().startswith(b"<!DOCTYPE NETSCAPE-Bookmark-file-1>"):
+                    return soupify(body)
                 # We are either unauthenticated or the link is not active
                 if "baseclass=illinkresourcehandlergui" in final_url and "cmd=infoscreen" in final_url:
                     return "none"

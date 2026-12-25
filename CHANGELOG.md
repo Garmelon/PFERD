@@ -25,6 +25,8 @@ ambiguous situations.
 ### Fixed
 - `ilias-web` crawler with a `base_url` that has a path (e. g. `https://www.ilias.uni-koeln.de/ilias`): login, dashboard, file download and learning module image URLs no longer drop the path
 - `ilias-web` crawler with `links = ignore`: links are no longer resolved, so links that cannot be resolved no longer cause errors
+- `ilias-web` crawler on ILIAS 9: favourites on the dashboard are found
+- `ilias-web` crawler on ILIAS 9: links no longer fail with `resolve_link_target failed even after authenticating`
 
 ## 3.10.1 - 2026-10-31
 
